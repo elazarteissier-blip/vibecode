@@ -1,4 +1,4 @@
-const CACHE_NAME = 'snapsolver-v4';
+const CACHE_NAME = 'snapsolver-v5';
 const STATIC_ASSETS = [
   './',
   './index.html',

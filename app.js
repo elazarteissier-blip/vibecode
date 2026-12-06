@@ -520,7 +520,7 @@
 
   async function fetchWithTimeout(url, options, parentSignal, timeoutMs = REQUEST_TIMEOUT_MS) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(new Error('Таймаут (60с)')), timeoutMs);
+    const timer = setTimeout(() => controller.abort(new Error(`Таймаут (${Math.round(timeoutMs / 1000)}с)`)), timeoutMs);
 
     const onParentAbort = () => controller.abort(new Error('Отменено пользователем'));
     if (parentSignal) {
