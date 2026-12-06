@@ -559,6 +559,13 @@
       }))
     ];
 
+    const generationConfig = {
+      temperature: 0.2
+    };
+    if (state.settings.answerMode === 'short' && /^gemini-(3|4)/i.test(model)) {
+      generationConfig.thinkingConfig = { thinkingLevel: 'low' };
+    }
+
     const body = {
       systemInstruction: {
         parts: [{ text: systemPrompt }]
@@ -569,9 +576,7 @@
           parts: userParts
         }
       ],
-      generationConfig: {
-        temperature: 0.2
-      }
+      generationConfig
     };
 
     const res = await fetchWithTimeout(
@@ -999,6 +1004,7 @@
 
   async function testGeminiProxyAndKey() {
     const key = dom.geminiKeyInput.value.trim();
+    const model = (dom.geminiModelInput.value.trim() || 'gemini-3.8-flash');
     const customProxy = dom.customProxyInput.value.trim();
 
     dom.testProxyResult.classList.remove('hidden', 'ok', 'err');
@@ -1010,18 +1016,37 @@
 
     dom.testProxyBtn.disabled = true;
     dom.testProxyBtn.textContent = 'Проверка...';
-    dom.testProxyResult.textContent = 'Отправка тестового запроса...';
+    dom.testProxyResult.textContent = 'Тест GET + POST через прокси...';
 
     const baseUrl = getGeminiBaseUrl(customProxy);
-    const testUrl = `${baseUrl}/v1beta/models?key=${encodeURIComponent(key)}`;
+    const postUrl = `${baseUrl}/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`;
+    const t0 = performance.now();
 
     try {
-      const res = await fetchWithTimeout(testUrl, { method: 'GET' }, null, 15000);
-      const data = await res.json().catch(() => null);
+      const generationConfig = { temperature: 0 };
+      if (/^gemini-(3|4)/i.test(model)) {
+        generationConfig.thinkingConfig = { thinkingLevel: 'low' };
+      }
 
-      if (res.ok && Array.isArray(data?.models)) {
+      const res = await fetchWithTimeout(
+        postUrl,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{ role: 'user', parts: [{ text: 'Ответь одним словом: OK' }] }],
+            generationConfig
+          })
+        },
+        null,
+        20000
+      );
+      const data = await res.json().catch(() => null);
+      const sec = ((performance.now() - t0) / 1000).toFixed(1);
+
+      if (res.ok && data?.candidates?.[0]) {
         dom.testProxyResult.classList.add('ok');
-        dom.testProxyResult.textContent = `✅ Прокси и ключ Gemini работают без VPN! Доступно моделей: ${data.models.length}`;
+        dom.testProxyResult.textContent = `✅ Прокси и POST (${model}) работают без VPN! Ответ за ${sec}с`;
       } else {
         const msg = data?.error?.message || `HTTP ${res.status}`;
         dom.testProxyResult.classList.add('err');
@@ -1029,7 +1054,7 @@
       }
     } catch (err) {
       dom.testProxyResult.classList.add('err');
-      dom.testProxyResult.textContent = `❌ Нет соединения с прокси: ${err?.message || 'ошибка сети'}`;
+      dom.testProxyResult.textContent = `❌ Ошибка POST через прокси: ${err?.message || 'таймаут / сеть'}`;
     } finally {
       dom.testProxyBtn.disabled = false;
       dom.testProxyBtn.textContent = 'Проверить прокси и ключ';

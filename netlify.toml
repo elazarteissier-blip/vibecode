@@ -1,8 +1,12 @@
 [build]
   publish = "."
 
-# Reverse-proxy for Google Gemini API (works without VPN, same-origin = no CORS issues)
-# Preserves HTTP method (GET/POST), headers, query params (?key=...), and JSON body.
+# Reverse-proxy for Google Gemini API via Netlify Edge Function (reliable for POST + JSON images, no VPN, no CORS)
+[[edge_functions]]
+  path = "/api/gemini/*"
+  function = "gemini-proxy"
+
+# Fallback redirect rule
 [[redirects]]
   from = "/api/gemini/*"
   to = "https://generativelanguage.googleapis.com/:splat"
