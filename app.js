@@ -541,13 +541,55 @@
     }
   }
 
+  function isAppsScriptProxy(url) {
+    return /script\.google\.com/i.test(url || '');
+  }
+
+  async function postToGeminiEndpoint(baseUrl, pathAndQuery, payload, signal, timeoutMs = REQUEST_TIMEOUT_MS) {
+    if (isAppsScriptProxy(baseUrl)) {
+      const res = await fetchWithTimeout(
+        baseUrl,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({ path: pathAndQuery, payload })
+        },
+        signal,
+        timeoutMs
+      );
+      const text = await res.text();
+      let wrapped = null;
+      try {
+        wrapped = JSON.parse(text);
+      } catch {
+        throw new Error(`Apps Script вернул не JSON (HTTP ${res.status})`);
+      }
+      const status = typeof wrapped?.status === 'number' ? wrapped.status : res.status;
+      const data = wrapped?.data !== undefined ? wrapped.data : wrapped;
+      return { ok: status >= 200 && status < 300, status, data };
+    }
+
+    const res = await fetchWithTimeout(
+      `${baseUrl}${pathAndQuery}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      },
+      signal,
+      timeoutMs
+    );
+    const data = await res.json().catch(() => null);
+    return { ok: res.ok, status: res.status, data };
+  }
+
   async function callGemini(images, systemPrompt, signal) {
     const key = (state.settings.geminiKey || '').trim();
     if (!key) throw new Error('Не задан Gemini API Key');
 
     const model = (state.settings.geminiModel || 'gemini-3.8-flash').trim();
     const baseUrl = getGeminiBaseUrl();
-    const url = `${baseUrl}/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`;
+    const pathAndQuery = `/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`;
 
     const userParts = [
       { text: images.length > 1 ? 'Реши все задания на этих фотографиях.' : 'Реши все задания на этом фото.' },
@@ -579,20 +621,10 @@
       generationConfig
     };
 
-    const res = await fetchWithTimeout(
-      url,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body)
-      },
-      signal
-    );
-
-    const data = await res.json().catch(() => null);
-    if (!res.ok) {
-      const apiMsg = data?.error?.message || `HTTP ${res.status}`;
-      throw new Error(`Gemini (${res.status}): ${apiMsg}`);
+    const { ok, status, data } = await postToGeminiEndpoint(baseUrl, pathAndQuery, body, signal, REQUEST_TIMEOUT_MS);
+    if (!ok) {
+      const apiMsg = data?.error?.message || `HTTP ${status}`;
+      throw new Error(`Gemini (${status}): ${apiMsg}`);
     }
 
     const parts = data?.candidates?.[0]?.content?.parts || [];
@@ -1019,7 +1051,7 @@
     dom.testProxyResult.textContent = 'Тест GET + POST через прокси...';
 
     const baseUrl = getGeminiBaseUrl(customProxy);
-    const postUrl = `${baseUrl}/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`;
+    const pathAndQuery = `/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`;
     const t0 = performance.now();
 
     try {
@@ -1028,29 +1060,25 @@
         generationConfig.thinkingConfig = { thinkingLevel: 'low' };
       }
 
-      const res = await fetchWithTimeout(
-        postUrl,
+      const { ok, status, data } = await postToGeminiEndpoint(
+        baseUrl,
+        pathAndQuery,
         {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [{ role: 'user', parts: [{ text: 'Ответь одним словом: OK' }] }],
-            generationConfig
-          })
+          contents: [{ role: 'user', parts: [{ text: 'Ответь одним словом: OK' }] }],
+          generationConfig
         },
         null,
-        20000
+        25000
       );
-      const data = await res.json().catch(() => null);
       const sec = ((performance.now() - t0) / 1000).toFixed(1);
 
-      if (res.ok && data?.candidates?.[0]) {
+      if (ok && data?.candidates?.[0]) {
         dom.testProxyResult.classList.add('ok');
         dom.testProxyResult.textContent = `✅ Прокси и POST (${model}) работают без VPN! Ответ за ${sec}с`;
       } else {
-        const msg = data?.error?.message || `HTTP ${res.status}`;
+        const msg = data?.error?.message || `HTTP ${status}`;
         dom.testProxyResult.classList.add('err');
-        dom.testProxyResult.textContent = `❌ Ошибка (${res.status}): ${msg}`;
+        dom.testProxyResult.textContent = `❌ Ошибка (${status}): ${msg}`;
       }
     } catch (err) {
       dom.testProxyResult.classList.add('err');
